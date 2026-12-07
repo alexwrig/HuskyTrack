@@ -1,0 +1,100 @@
+name: dbt (analytics)
+
+on:
+  schedule:
+    # Daily at 14:00 UTC (6-7am Pacific). Schedules only run from the default branch.
+    - cron: "0 14 * * *"
+  push:
+    paths:
+      - "analytics/**"
+      - ".github/workflows/dbt.yml"
+  workflow_dispatch:
+
+# Runs share the raw schema; never let two overlap.
+concurrency:
+  group: dbt-analytics
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: analytics
+    env:
+      DBT_HOST: ${{ secrets.DBT_HOST }}
+      DBT_USER: ${{ secrets.DBT_USER }}
+      DBT_PASSWORD: ${{ secrets.DBT_PASSWORD }}
+      DBT_PROFILES_DIR: .
+      # main (push or schedule) builds production schemas; other branches
+      # build analytics_ci_* so they can't overwrite what Tableau reads.
+      DBT_TARGET: ${{ github.ref == 'refs/heads/main' && 'prod' || 'ci' }}
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: analytics/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Extract and load (decrypt app data into raw_huskytrack)
+        # The encryption key and app-DB credentials are scoped to this step
+        # only; the dbt steps below never see them.
+        env:
+          APP_DB_READER_URL: ${{ secrets.APP_DB_READER_URL }}
+          ANALYTICS_LOADER_URL: ${{ secrets.ANALYTICS_LOADER_URL }}
+          PLAID_ENCRYPTION_KEY: ${{ secrets.PLAID_ENCRYPTION_KEY }}
+        run: python extract/extract_load.py
+
+      - name: Configure dbt profile
+        run: cp profiles.example.yml profiles.yml
+
+      - name: dbt deps
+        run: dbt deps
+
+      - name: dbt source freshness
+        run: dbt source freshness --target "$DBT_TARGET"
+
+      - name: dbt build
+        run: dbt build --target "$DBT_TARGET"
+
+      - name: dbt docs generate
+        run: dbt docs generate --target "$DBT_TARGET"
+
+      - name: Publish aggregate marts to Google Sheet (Tableau Public)
+        # Production only, and skipped until the Google secrets are configured.
+        # Only monthly aggregates are published; never transaction-level data.
+        if: env.DBT_TARGET == 'prod'
+        env:
+          HK_TABLEAU_PASSWORD: ${{ secrets.HK_TABLEAU_PASSWORD }}
+          GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -z "$GOOGLE_SHEET_ID" ] || [ -z "$GOOGLE_SERVICE_ACCOUNT_JSON" ]; then
+            echo "::notice::Google Sheet secrets not set; skipping Tableau Public export."
+            exit 0
+          fi
+          python export/publish_marts.py --sheet
+
+      - name: Upload dbt artifacts (docs site, run results)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dbt-target-${{ github.run_id }}
+          path: |
+            analytics/target/index.html
+            analytics/target/catalog.json
+            analytics/target/manifest.json
+            analytics/target/run_results.json
+            analytics/target/sources.json
+          retention-days: 14
+          if-no-files-found: ignore

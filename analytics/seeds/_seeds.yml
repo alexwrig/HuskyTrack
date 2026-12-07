@@ -1,0 +1,29 @@
+version: 2
+
+seeds:
+  - name: categories
+    description: >
+      The app's expense categories and their 529 treatment. Mirrors
+      EXPENSE_CATEGORIES (order), QUALIFIED_CATEGORIES (is_529_eligible) and
+      HOUSING_FOOD_CATEGORIES (is_room_and_board) in src/types.ts. If those
+      constants change, update this file; the test
+      assert_529_eligibility_matches_app fails when the two disagree.
+    config:
+      column_types:
+        category_name: text
+        is_529_eligible: boolean
+        is_room_and_board: boolean
+        sort_order: integer
+    columns:
+      - name: category_name
+        description: Category label exactly as the app stores it.
+        data_tests: [unique, not_null]
+      - name: is_529_eligible
+        description: True if the app counts this category as a qualified 529 expense.
+        data_tests: [not_null]
+      - name: is_room_and_board
+        description: True for room-and-board categories (Housing & Food, Food & Groceries).
+        data_tests: [not_null]
+      - name: sort_order
+        description: Display order used in the app's category picker.
+        data_tests: [unique, not_null]

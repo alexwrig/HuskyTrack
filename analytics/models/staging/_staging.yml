@@ -1,0 +1,219 @@
+version: 2
+
+models:
+  - name: stg_plaid__transactions
+    description: >
+      Plaid transactions, typed and renamed. One row per transaction the app
+      stores, pending and posted alike. Amounts follow one convention across
+      the project: positive = money spent.
+    columns:
+      - name: transaction_id
+        description: Primary key; the app's UUID for the row.
+        data_tests: [unique, not_null]
+      - name: plaid_transaction_id
+        description: Plaid's transaction_id.
+        data_tests: [unique, not_null]
+      - name: pending_transaction_id
+        description: For a posted charge, the Plaid id of the pending charge it replaced (else null).
+      - name: account_id
+        description: Plaid account the charge belongs to.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_plaid__accounts')
+                field: account_id
+      - name: transaction_date
+        description: Posted date (or transaction date while pending).
+        data_tests: [not_null]
+      - name: authorized_date
+        description: Date the card was authorized, when Plaid provides it.
+      - name: amount
+        description: Spend in currency_code. Always > 0.
+        data_tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: "> 0"
+      - name: currency_code
+        description: ISO currency code. Totals assume one currency.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["USD"]
+      - name: merchant_name
+        description: Normalized merchant name, or the user's rename.
+      - name: is_merchant_renamed
+        description: True once the user renamed the merchant in the app.
+      - name: city
+        description: Merchant city from Plaid.
+      - name: state
+        description: Merchant state/region from Plaid (2-letter for US).
+      - name: payment_channel
+        description: Plaid payment channel.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["in store", "online", "other"]
+      - name: category_name
+        description: The app's expense category.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('categories')
+                field: category_name
+      - name: category_source
+        description: >
+          How the category was set. ai = Claude; rule = fixed rule or a
+          past user correction for the same merchant; inherited = copied from
+          the pending charge this one replaced; user = edited by hand;
+          unclassified = classification failed and will be retried.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["ai", "rule", "inherited", "user", "unclassified"]
+      - name: category_confidence
+        description: Classifier confidence 0-1; null when the category was inherited.
+      - name: app_is_529_eligible
+        description: The app's stored 529 flag. Kept only to cross-check dbt's own eligibility logic.
+      - name: plaid_category_primary
+        description: Plaid personal_finance_category.primary (e.g. FOOD_AND_DRINK).
+      - name: plaid_category_detailed
+        description: Plaid personal_finance_category.detailed.
+      - name: plaid_category_confidence
+        description: Plaid's confidence in its own category.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["VERY_HIGH", "HIGH", "MEDIUM", "LOW", "UNKNOWN"]
+      - name: is_pending
+        description: True while the charge is still pending at the bank.
+        data_tests: [not_null]
+      - name: first_loaded_at
+        description: When the app first stored the transaction.
+      - name: last_updated_at
+        description: When the app last wrote the row.
+      - name: extracted_at
+        description: When the extract landed this copy.
+
+  - name: stg_plaid__accounts
+    description: Linked bank accounts. One row per Plaid account.
+    columns:
+      - name: account_id
+        description: Primary key; Plaid account_id.
+        data_tests: [unique, not_null]
+      - name: account_key
+        description: The app's UUID for the account row.
+      - name: plaid_item_key
+        description: The institution link this account belongs to.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_plaid__items')
+                field: plaid_item_key
+      - name: account_type
+        description: Plaid account type (credit, depository, ...).
+      - name: account_subtype
+        description: Plaid account subtype (credit card, checking, ...).
+      - name: first_linked_at
+        description: When the account was first stored.
+      - name: extracted_at
+        description: When the extract landed this copy.
+
+  - name: stg_plaid__items
+    description: Linked institutions (Plaid Items) and their sync health.
+    columns:
+      - name: plaid_item_key
+        description: Primary key; the app's UUID for the item.
+        data_tests: [unique, not_null]
+      - name: institution_name
+        description: Bank name.
+      - name: sync_status
+        description: ok, login_required (user must re-link), or error.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["ok", "login_required", "error"]
+      - name: sync_error_code
+        description: Last Plaid error code, if any.
+      - name: last_synced_at
+        description: When the app last completed a sync for this item.
+      - name: first_linked_at
+        description: When the institution was linked.
+      - name: extracted_at
+        description: When the extract landed this copy.
+
+  - name: stg_app__receipts
+    description: >
+      Receipts added to the app by import, upload or email, typed and
+      renamed. Most duplicate bank transactions; see
+      int_receipts__not_in_bank_feed.
+    columns:
+      - name: receipt_id
+        description: Primary key; the app's UUID for the receipt.
+        data_tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_app__receipt_events')
+                field: receipt_id
+      - name: transaction_date
+        description: Purchase date.
+        data_tests: [not_null]
+      - name: amount
+        description: Spend. Always > 0.
+        data_tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: "> 0"
+      - name: merchant_name
+        description: Normalized merchant name.
+      - name: city
+        description: Merchant city, if known.
+      - name: state
+        description: Merchant state, if known.
+      - name: category_name
+        description: The app's expense category.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('categories')
+                field: category_name
+      - name: app_is_529_eligible
+        description: The app's stored 529 flag (cross-check only).
+      - name: first_loaded_at
+        description: When the receipt was created in the app.
+      - name: extracted_at
+        description: When the extract landed this copy.
+
+  - name: stg_app__receipt_events
+    description: >
+      Receipt-creation events from the app's activity log. Includes events for
+      receipts since deleted, so not every event has a receipt.
+    columns:
+      - name: event_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: receipt_id
+        description: The receipt this event created.
+        data_tests: [not_null]
+      - name: ingestion_source
+        description: >
+          How the receipt entered the app. "Spreadsheet import" is a legacy
+          value no longer written by the current code.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["Manual upload", "Credit Card Statement", "Email (auto)", "Email (reviewed)", "Spreadsheet import"]
+      - name: category_at_creation
+        description: The category the receipt had when created (before any manual edit).
+      - name: created_at
+        description: When the event was logged.
+      - name: extracted_at
+        description: When the extract landed this copy.

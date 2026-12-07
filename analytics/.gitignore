@@ -1,0 +1,10 @@
+# Local secrets and environment
+.env
+profiles.yml
+.venv/
+
+# dbt artifacts
+target/
+dbt_packages/
+logs/
+.user.yml

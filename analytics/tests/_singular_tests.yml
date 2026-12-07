@@ -1,0 +1,11 @@
+version: 2
+
+data_tests:
+  - name: assert_no_duplicate_plaid_transactions
+    description: Each bank purchase appears exactly once in fct_transactions after the pending-to-posted dedupe.
+  - name: assert_marts_reconcile_to_staging
+    description: Counts and totals agree between staging, intermediate and every mart, so no spend is lost or double counted.
+  - name: assert_529_eligibility_matches_app
+    description: dbt's eligibility (from the categories seed) matches the app's stored is_qualified flag on every row.
+  - name: assert_no_cross_source_duplicates
+    description: No receipt in fct_transactions duplicates a bank transaction (same amount within 1 day), independent of the matching var.

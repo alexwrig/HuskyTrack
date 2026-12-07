@@ -1,0 +1,127 @@
+version: 2
+
+# Both sources live in raw_huskytrack, landed by extract/extract_load.py: a
+# decrypted, column-minimized, full-refresh copy of the app's tables. Raw
+# columns are kept as the app stores them (dates and amounts as text); typing
+# happens in staging.
+
+sources:
+  - name: plaid
+    description: Bank data synced from Plaid by the app (src/lib/plaidSync.ts).
+    schema: raw_huskytrack
+    config:
+      # Default for every table: did the extract run recently? It runs daily
+      # in CI, so >26h is late and >50h means a run was missed.
+      loaded_at_field: _loaded_at
+      freshness:
+        warn_after: {count: 26, period: hour}
+        error_after: {count: 50, period: hour}
+    tables:
+      - name: plaid_transactions
+        description: >
+          One row per Plaid transaction the app has stored. The app keeps only
+          outflows (Plaid amount > 0) and deletes rows Plaid removes, including
+          a pending charge once it posts under a new transaction_id.
+        config:
+          # Override: is bank data still flowing? created_at is when the app
+          # first stored a transaction (the transaction load timestamp). A
+          # week with no card activity at all most likely means the Plaid
+          # connection needs attention (see plaid_items.status).
+          loaded_at_field: created_at
+          freshness:
+            warn_after: {count: 3, period: day}
+            error_after: {count: 7, period: day}
+        columns:
+          - name: id
+            description: App primary key (UUID).
+            data_tests: [unique, not_null]
+          - name: plaid_transaction_id
+            description: Plaid's transaction_id. A pending charge and its posted version have different ids.
+            data_tests: [unique, not_null]
+          - name: account_id
+            description: Plaid account_id.
+          - name: date
+            description: Plaid posted date (transaction date for pending), YYYY-MM-DD text.
+          - name: amount
+            description: Plaid amount as text. Positive = money out (Plaid convention); only positives are stored.
+          - name: merchant
+            description: Merchant name after the app's alias normalization, or the user's rename.
+          - name: category
+            description: The app's expense category.
+          - name: category_confidence
+            description: Classifier confidence 0-1 (null for inherited categories).
+          - name: category_source
+            description: How the category was set; see src/lib/plaidClassify.ts CategorySource.
+          - name: is_qualified
+            description: App-computed 529 flag, stored at write time.
+          - name: pending
+            description: Plaid pending flag.
+          - name: merchant_edited
+            description: True once the user renamed the merchant.
+          - name: plaid_category_primary
+            description: Plaid personal_finance_category.primary.
+          - name: plaid_category_detailed
+            description: Plaid personal_finance_category.detailed.
+          - name: plaid_category_confidence
+            description: Plaid personal_finance_category.confidence_level.
+          - name: pending_transaction_id
+            description: For a posted charge, the transaction_id of the pending charge it replaced.
+          - name: authorized_date
+            description: Plaid authorized_date, YYYY-MM-DD text.
+          - name: payment_channel
+            description: Plaid payment_channel (in store, online, other).
+          - name: iso_currency_code
+            description: Plaid iso_currency_code.
+          - name: city
+            description: Plaid location.city.
+          - name: state
+            description: Plaid location.region.
+          - name: created_at
+            description: When the app first stored the transaction.
+          - name: updated_at
+            description: When the app last wrote the row (sync or edit).
+          - name: _loaded_at
+            description: When the extract landed this copy.
+
+      - name: plaid_accounts
+        description: Linked bank accounts (names and masks deliberately not extracted).
+        columns:
+          - name: account_id
+            description: Plaid account_id.
+            data_tests: [unique, not_null]
+
+      - name: plaid_items
+        description: One row per linked institution (Plaid Item) with sync health.
+        columns:
+          - name: id
+            description: App primary key of the item.
+            data_tests: [unique, not_null]
+
+  - name: app
+    description: Data created by the app itself rather than synced from Plaid.
+    schema: raw_huskytrack
+    config:
+      loaded_at_field: _loaded_at
+      freshness:
+        warn_after: {count: 26, period: hour}
+        error_after: {count: 50, period: hour}
+    tables:
+      - name: receipts
+        description: >
+          Expenses added by upload (spreadsheet/statement import, receipt
+          photos) or forwarded email. Categories were suggested by Claude at
+          import time. Purpose, card and description fields are not extracted.
+        columns:
+          - name: id
+            description: App primary key (UUID).
+            data_tests: [unique, not_null]
+
+      - name: activity_log
+        description: >
+          Append-only log of expense creation, filtered by the extract to
+          receipt events. Records how each receipt was ingested and the
+          category it had at creation.
+        columns:
+          - name: id
+            description: App primary key (UUID).
+            data_tests: [unique, not_null]
