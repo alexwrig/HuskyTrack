@@ -1,0 +1,187 @@
+version: 2
+
+models:
+  - name: dim_categories
+    description: >
+      Expense category dimension: one row per category the app can assign,
+      with its 529 treatment. Join to facts on category_name.
+    columns:
+      - name: category_name
+        description: Primary key; category label as shown in the app.
+        data_tests: [unique, not_null]
+      - name: is_529_eligible
+        description: True if spending in this category is a qualified 529 expense per the app's rules.
+        data_tests: [not_null]
+      - name: is_room_and_board
+        description: True for Housing & Food and Food & Groceries (room and board).
+        data_tests: [not_null]
+      - name: eligibility_label
+        description: '"Eligible" / "Not eligible", for display.'
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["Eligible", "Not eligible"]
+      - name: sort_order
+        description: Display order matching the app.
+        data_tests: [unique, not_null]
+
+  - name: fct_transactions
+    description: >
+      One row per posted purchase. All posted bank (Plaid) transactions, plus
+      receipts that no bank transaction covers. Pending charges are excluded
+      until they post. amount is always positive (spend); refunds are not
+      tracked by the app.
+    columns:
+      - name: transaction_id
+        description: Primary key (the app's UUID for the bank row or receipt).
+        data_tests: [unique, not_null]
+      - name: source_system
+        description: plaid (bank feed) or receipt (app receipt not in the bank feed).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["plaid", "receipt"]
+      - name: plaid_transaction_id
+        description: Plaid transaction_id (null for receipts).
+      - name: account_id
+        description: Plaid account (null for receipts).
+      - name: transaction_date
+        description: Posted date of the purchase.
+        data_tests: [not_null]
+      - name: transaction_month
+        description: First day of the transaction's month. Use for monthly trends.
+        data_tests: [not_null]
+      - name: amount
+        description: Amount spent in USD, always > 0.
+        data_tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: "> 0"
+      - name: merchant_name
+        description: Normalized merchant name.
+      - name: city
+        description: Merchant city, when known.
+      - name: state
+        description: Merchant state/region, when known.
+      - name: category_name
+        description: Final expense category.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - Tuition & Fees
+                  - Housing & Food
+                  - Food & Groceries
+                  - Books & Course Supplies
+                  - Technology
+                  - Special Needs Services
+                  - Apprenticeship Programs
+                  - Student Loan Repayment
+                  - K-12 Tuition
+                  - Transportation
+                  - Entertainment
+                  - Other
+          - relationships:
+              arguments:
+                to: ref('dim_categories')
+                field: category_name
+      - name: is_529_eligible
+        description: True if the category is a qualified 529 expense.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [true, false]
+                quote: false
+      - name: is_room_and_board
+        description: True for room-and-board categories.
+        data_tests: [not_null]
+      - name: categorization_method
+        description: >
+          auto = the system chose the category (rule, Claude, inherited from
+          the pending charge, or receipt import); manual = a person chose or
+          changed it; unclassified = classification failed (retried each sync).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["auto", "manual", "unclassified"]
+      - name: category_source
+        description: Detailed mechanism behind categorization_method.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["ai", "rule", "inherited", "user", "unclassified", "import"]
+      - name: category_confidence
+        description: Classifier confidence 0-1, when the classifier set the category.
+      - name: plaid_category_primary
+        description: Plaid's own primary category (bank rows only).
+      - name: plaid_category_detailed
+        description: Plaid's own detailed category (bank rows only).
+      - name: first_loaded_at
+        description: When the app first stored the transaction.
+
+  - name: agg_spend_monthly_by_category
+    description: >
+      Monthly spend per category. Grain: transaction_month x category_name.
+      Filter or group on is_529_eligible for eligible vs. ineligible totals.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [transaction_month, category_name]
+    columns:
+      - name: transaction_month
+        description: First day of the month.
+        data_tests: [not_null]
+      - name: category_name
+        description: Expense category.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_categories')
+                field: category_name
+      - name: is_529_eligible
+        description: Whether the category is 529-eligible.
+        data_tests: [not_null]
+      - name: transaction_count
+        description: Number of purchases.
+      - name: total_amount
+        description: Total spend in USD.
+
+  - name: agg_categorization_quality
+    description: >
+      Categorization quality per transaction month: how many purchases were
+      categorized automatically vs. by hand. auto_categorized_share is the
+      metric to track over time.
+    columns:
+      - name: transaction_month
+        description: First day of the month (primary key).
+        data_tests: [unique, not_null]
+      - name: transaction_count
+        description: All purchases in the month.
+      - name: auto_count
+        description: Purchases categorized automatically.
+      - name: manual_count
+        description: Purchases categorized or re-categorized by a person.
+      - name: unclassified_count
+        description: Purchases whose classification failed.
+      - name: auto_categorized_share
+        description: auto_count / transaction_count, 0-1.
+        data_tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: "between 0 and 1"
+      - name: rule_count
+        description: Auto-categorized by a fixed rule or a past user correction.
+      - name: ai_count
+        description: Auto-categorized by Claude.
+      - name: inherited_count
+        description: Category carried over from the pending charge.
+      - name: import_count
+        description: Receipt category as suggested at import.

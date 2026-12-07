@@ -1,0 +1,62 @@
+version: 2
+
+models:
+  - name: int_plaid_transactions__posted
+    description: >
+      Posted Plaid transactions only. Dropping pending rows is the
+      pending-to-posted dedupe: each purchase appears once, as its posted
+      version. Same columns as stg_plaid__transactions.
+    columns:
+      - name: transaction_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: plaid_transaction_id
+        description: Plaid's transaction_id.
+        data_tests: [unique, not_null]
+      - name: is_pending
+        description: Always false here.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [false]
+                quote: false
+
+  - name: int_receipts__bank_matched
+    description: >
+      Every receipt, flagged with whether a posted bank transaction already
+      covers it (same amount, date within var receipt_bank_match_window_days),
+      plus how its category was set.
+    columns:
+      - name: receipt_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: ingestion_source
+        description: How the receipt entered the app (from the activity log).
+        data_tests: [not_null]
+      - name: category_source
+        description: >
+          user = category changed after import, or confirmed in the email
+          review queue; import = category as suggested at import.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["user", "import"]
+      - name: is_in_bank_feed
+        description: True when a matching posted bank transaction exists; such receipts are left out of fct_transactions.
+        data_tests: [not_null]
+
+  - name: int_transactions__categorized
+    description: >
+      Posted bank transactions plus receipts not in the bank feed, with 529
+      eligibility from the categories seed and a categorization method.
+    columns:
+      - name: transaction_id
+        description: Primary key (app UUID from either source).
+        data_tests: [unique, not_null]
+      - name: is_529_eligible
+        description: From the categories seed.
+        data_tests: [not_null]
+      - name: categorization_method
+        description: auto, manual, or unclassified.
+        data_tests: [not_null]
