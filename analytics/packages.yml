@@ -1,0 +1,5 @@
+packages:
+  # Used for grain tests (unique_combination_of_columns) on the aggregate
+  # marts and row-level assertions (expression_is_true).
+  - package: dbt-labs/dbt_utils
+    version: [">=1.3.0", "<2.0.0"]

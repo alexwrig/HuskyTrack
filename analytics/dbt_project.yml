@@ -1,0 +1,58 @@
+name: huskytrack
+version: "1.0.0"
+config-version: 2
+require-dbt-version: [">=1.12.0", "<2.0.0"]
+
+# Must match the top-level key in profiles.yml.
+profile: huskytrack
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+clean-targets: ["target", "dbt_packages"]
+
+# Schemas: the profile's target schema is `analytics`, and dbt's default
+# naming appends each folder's custom schema to it, giving
+#   analytics_seeds, analytics_staging, analytics_intermediate, analytics_marts.
+# dbt only ever creates/replaces objects in those schemas. It has no
+# privileges on the app database at all (see scripts/bootstrap_db.py).
+seeds:
+  huskytrack:
+    +schema: seeds
+
+models:
+  huskytrack:
+    staging:
+      # Views: always current, cost nothing to store; staging is a thin,
+      # 1:1 cleanup of each raw table.
+      +schema: staging
+      +materialized: view
+    intermediate:
+      # Views too: building blocks for marts, not queried directly.
+      +schema: intermediate
+      +materialized: view
+    marts:
+      # Tables: what Tableau reads, so they're precomputed and fast. The data
+      # is small, so a full rebuild each run is simpler than incremental.
+      +schema: marts
+      +materialized: table
+      # Re-applied on every build, since tables are recreated each run.
+      # Only production marts are exposed to Tableau; CI builds aren't.
+      +grants:
+        select: "{{ ['hk_tableau'] if target.name == 'prod' else [] }}"
+
+on-run-end:
+  # Table grants alone aren't enough: a role also needs USAGE on the schema.
+  # `schemas` lists the schemas this run built into, so partial runs that
+  # skip the marts don't try to grant on a schema that may not exist yet.
+  - "{% if execute and target.name == 'prod' and (target.schema ~ '_marts') in schemas %}grant usage on schema {{ target.schema }}_marts to hk_tableau{% endif %}"
+
+vars:
+  # A receipt counts as "already in the bank feed" when a posted bank
+  # transaction has the same amount (to the cent) within this many days.
+  # Profiled 2026-12-07: most pairs differ by 0-1 days, but two online/phone
+  # charges posted exactly 6 days after the receipt date (same amount, same
+  # category). 7 days matches 424 of 427 receipts; the remaining 3 have no
+  # same-amount bank charge at all.
+  receipt_bank_match_window_days: 7

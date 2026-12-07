@@ -1,0 +1,13 @@
+category_name,is_529_eligible,is_room_and_board,sort_order
+Tuition & Fees,true,false,1
+Housing & Food,true,true,2
+Food & Groceries,true,true,3
+Books & Course Supplies,true,false,4
+Technology,true,false,5
+Special Needs Services,true,false,6
+Apprenticeship Programs,true,false,7
+Student Loan Repayment,true,false,8
+K-12 Tuition,true,false,9
+Transportation,false,false,10
+Entertainment,false,false,11
+Other,false,false,12

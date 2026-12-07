@@ -1,0 +1,31 @@
+# Copy to profiles.yml (gitignored):  cp profiles.example.yml profiles.yml
+# Every credential comes from an environment variable, so this file holds
+# no secrets. Locally they come from .env (written by scripts/bootstrap_db.py);
+# in CI from GitHub repository secrets.
+huskytrack:
+  target: prod
+  outputs:
+    prod:
+      type: postgres
+      host: "{{ env_var('DBT_HOST') }}"
+      port: "{{ env_var('DBT_PORT', '5432') | as_number }}"
+      user: "{{ env_var('DBT_USER') }}"
+      password: "{{ env_var('DBT_PASSWORD') }}"
+      dbname: "{{ env_var('DBT_DBNAME', 'analytics') }}"
+      # Base schema; folders append suffixes (analytics_staging, ...).
+      schema: analytics
+      threads: 4
+      sslmode: require
+    # Used by CI for branch pushes: same database, separate schemas
+    # (analytics_ci_staging, analytics_ci_marts, ...), so testing a change
+    # never overwrites the production marts Tableau reads.
+    ci:
+      type: postgres
+      host: "{{ env_var('DBT_HOST') }}"
+      port: "{{ env_var('DBT_PORT', '5432') | as_number }}"
+      user: "{{ env_var('DBT_USER') }}"
+      password: "{{ env_var('DBT_PASSWORD') }}"
+      dbname: "{{ env_var('DBT_DBNAME', 'analytics') }}"
+      schema: analytics_ci
+      threads: 4
+      sslmode: require
