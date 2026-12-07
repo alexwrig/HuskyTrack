@@ -179,20 +179,42 @@ in `analytics/.env`:
 
 ## Connecting Tableau
 
-Point Tableau at the **analytics marts**, never the app tables (they're
-encrypted and change shape with the app).
+### Tableau Public (current setup)
 
-- Connector: **PostgreSQL**
-- Server: the `DBT_HOST` value from `analytics/.env` (Neon direct host); port `5432`
-- Database: `analytics`
-- Authentication: username `hk_tableau`, password `HK_TABLEAU_PASSWORD` from `analytics/.env`
-- Require SSL: **on**
-- Schema: `analytics_marts`
+Tableau Public can't connect to PostgreSQL, and everything it hosts is
+**public**. Its only auto-refreshing data source is Google Sheets, so after
+each production build CI runs `export/publish_marts.py --sheet`, which
+writes the two **monthly aggregate** marts to a Google Sheet, one tab each:
 
-Suggested data model: `fct_transactions` related to `dim_categories` on
-`category_name`. Use `agg_spend_monthly_by_category` and
-`agg_categorization_quality` directly for trend views. An **extract** (rather
-than a live connection) is a good fit: the marts change once a day.
+- `spend_monthly_by_category`: Month, Category, 529 Eligibility, Transactions, Spend (USD)
+- `categorization_quality`: Month, counts by method/source, Auto-categorized share
+
+Transaction-level data (`fct_transactions`) is never published. Note that a
+month x category cell with one purchase reveals that purchase's amount.
+
+One-time setup:
+
+1. **Google Cloud**: at console.cloud.google.com create a project, enable the
+   **Google Sheets API**, create a **service account** (no roles needed), and
+   under its Keys tab add a **JSON key** (downloads a file).
+2. **Sheet**: create an empty Google Sheet and **share** it with the service
+   account's email (`...@....iam.gserviceaccount.com`) as **Editor**. The
+   sheet id is the long string in its URL between `/d/` and `/edit`.
+3. **Secrets**: add `GOOGLE_SHEET_ID` and `GOOGLE_SERVICE_ACCOUNT_JSON` (the
+   JSON file's contents) as repo secrets. `HK_TABLEAU_PASSWORD` is also
+   required. Until the Google secrets exist, CI skips this step.
+4. **Tableau Public**: Connect → Google Sheets → pick the sheet; add both
+   tabs as separate data sources. When saving to Tableau Public, check
+   **Keep this data in sync with Google Sheets** so it refreshes daily.
+
+Local test without Google: `python export/publish_marts.py --csv out/`.
+
+### Tableau Desktop (if you ever have a license)
+
+Desktop can read the marts directly and privately: PostgreSQL connector,
+server = `DBT_HOST`, database `analytics`, user `hk_tableau` (password
+`HK_TABLEAU_PASSWORD` in `.env`), Require SSL on, schema `analytics_marts`.
+Relate `fct_transactions` to `dim_categories` on `category_name`.
 
 ## Maintenance notes
 

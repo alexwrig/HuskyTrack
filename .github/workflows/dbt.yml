@@ -70,6 +70,21 @@ jobs:
       - name: dbt docs generate
         run: dbt docs generate --target "$DBT_TARGET"
 
+      - name: Publish aggregate marts to Google Sheet (Tableau Public)
+        # Production only, and skipped until the Google secrets are configured.
+        # Only monthly aggregates are published; never transaction-level data.
+        if: env.DBT_TARGET == 'prod'
+        env:
+          HK_TABLEAU_PASSWORD: ${{ secrets.HK_TABLEAU_PASSWORD }}
+          GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -z "$GOOGLE_SHEET_ID" ] || [ -z "$GOOGLE_SERVICE_ACCOUNT_JSON" ]; then
+            echo "::notice::Google Sheet secrets not set; skipping Tableau Public export."
+            exit 0
+          fi
+          python export/publish_marts.py --sheet
+
       - name: Upload dbt artifacts (docs site, run results)
         if: always()
         uses: actions/upload-artifact@v4

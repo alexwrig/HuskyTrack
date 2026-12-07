@@ -4,3 +4,6 @@ dbt-postgres==1.11.0
 # Extract/load step (extract/extract_load.py, scripts/bootstrap_db.py)
 psycopg[binary]==3.3.9
 cryptography==51.0.1
+# Publishing aggregate marts to Google Sheets for Tableau Public (export/publish_marts.py)
+gspread==6.2.1
+google-auth==2.63.3
