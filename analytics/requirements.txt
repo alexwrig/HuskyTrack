@@ -1,0 +1,6 @@
+# Pinned so local runs and CI resolve the exact same dbt. Upgrade deliberately.
+dbt-core==1.12.8
+dbt-postgres==1.11.0
+# Extract/load step (extract/extract_load.py, scripts/bootstrap_db.py)
+psycopg[binary]==3.3.9
+cryptography==51.0.1
